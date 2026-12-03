@@ -6,14 +6,14 @@ import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, unlinkSync, statSync } from 'node:fs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..');
-const PORT = 8080;
+const PORT = Number(process.env.KESTREL_SHOT_PORT ?? 8080);
 const BASE = `http://localhost:${PORT}`;
 const SHOTS = JSON.parse(readFileSync(join(repo, 'shots.json'), 'utf8'));
-const OUT = join(repo, 'screenshots');
+const OUT = process.env.KESTREL_SHOT_DIR ?? join(repo, 'screenshots');
 
 const server = spawn('node', ['serve.ts'], { cwd: repo, env: { ...process.env, PORT: String(PORT) } });
 process.on('exit', () => { try { server.kill(); } catch { /* gone */ } });
@@ -32,6 +32,9 @@ page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()
 page.on('pageerror', (err) => errors.push(String(err)));
 
 let failed = false;
+for (const name of readdirSync(OUT)) {
+  if (name.endsWith('.jpg') && !SHOTS.some((shot) => shot.name === name)) unlinkSync(join(OUT, name));
+}
 for (const shot of SHOTS) {
   const path = join(OUT, shot.name);
   await page.goto(`${BASE}/${shot.query}`, { waitUntil: 'load' });
@@ -43,7 +46,7 @@ for (const shot of SHOTS) {
   const dims = jpegSize(readFileSync(path));
   const longSide = Math.max(dims.w, dims.h);
   const shortSide = Math.min(dims.w, dims.h);
-  const ok = size <= 256 * 1024 && longSide <= 1280 && shortSide >= 480;
+  const ok = size <= 256 * 1024 && longSide === 1280 && shortSide === 800;
   console.log(`${shot.name}: ${(size / 1024).toFixed(1)} KiB, ${dims.w}x${dims.h} ${ok ? 'OK' : 'FAIL'}`);
   if (!ok) failed = true;
 }

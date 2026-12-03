@@ -26,7 +26,11 @@ export function driveRival(car, drv, track, playerProgress, isFinalHalfLap, rng,
   const v = Math.hypot(car.vx, car.vy);
   const look = 60 + 0.35 * v;
   const targetS = car.s + look;
-  const target = poseAt(track, targetS, trackLineAt(track, targetS) + drv.bias);
+  const pad = drv.bias > -5 && track.pads.find((plate) => {
+    const ahead = (plate.s - car.s + track.length) % track.length;
+    return ahead < 450 || ahead > track.length - plate.len / 2;
+  });
+  const target = poseAt(track, targetS, pad ? pad.lateral : trackLineAt(track, targetS) + drv.bias);
   const angle = wrapPi(Math.atan2(target.y - car.y, target.x - car.x) - car.heading);
   const steer = Math.max(-1, Math.min(1, angle * 2.2));
 

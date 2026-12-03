@@ -1,25 +1,28 @@
 // draw-cars.js — car silhouettes, shadows and brake lights.
-export function drawCar(ctx, car, isPlayer) {
-  const spec = car.spec;
-  ctx.save();
-  ctx.translate(car.x, car.y);
-  ctx.rotate(car.heading);
-  // Shadow.
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.beginPath();
-  ctx.ellipse(4, 5, spec.len / 2, spec.wid / 2, 0, 0, Math.PI * 2);
-  ctx.fill();
+export function drawCarBody(ctx, spec, livery) {
+  const open = spec.details === 'wing';
+  ctx.fillStyle = '#15171a';
+  for (const x of [-1, 1]) {
+    for (const y of [-1, 1]) {
+      const axle = x * (open ? 12 : spec.len * 0.3);
+      const tread = y * (spec.wid / 2 + (open ? 3 : -1));
+      if (open) ctx.fillRect(axle - 1, Math.min(0, tread), 2, Math.abs(tread));
+      ctx.fillRect(axle - 4.5, tread - 3, 9, 6);
+    }
+  }
   // Body from the spec outline.
-  ctx.fillStyle = car.livery;
+  ctx.fillStyle = livery;
   ctx.beginPath();
   const outline = spec.outline;
   ctx.moveTo(outline[0][0], outline[0][1]);
   for (let i = 1; i < outline.length; i++) ctx.lineTo(outline[i][0], outline[i][1]);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.lineWidth = 2;
   ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.fillRect(-spec.len * 0.35, -spec.wid / 8, spec.len * 0.65, spec.wid / 4);
   // Model details.
   if (spec.details === 'stripes') {
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
@@ -46,10 +49,22 @@ export function drawCar(ctx, car, isPlayer) {
     ctx.fill();
   }
   // Windshield.
-  ctx.fillStyle = 'rgba(20,30,40,0.85)';
+  ctx.fillStyle = open ? '#f2f2f2' : 'rgba(20,30,40,0.85)';
   ctx.beginPath();
-  ctx.ellipse(4, 0, 7, spec.wid * 0.28, 0, 0, Math.PI * 2);
+  ctx.ellipse(4, 0, open ? 4 : 7, open ? 4 : spec.wid * 0.28, 0, 0, Math.PI * 2);
   ctx.fill();
+}
+
+export function drawCar(ctx, car, isPlayer) {
+  const spec = car.spec;
+  ctx.save();
+  ctx.translate(car.x, car.y);
+  ctx.rotate(car.heading);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(4, 5, spec.len / 2, spec.wid / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  drawCarBody(ctx, spec, car.livery);
   // Brake lights.
   if (car.braking) {
     ctx.fillStyle = '#ff2e2e';
@@ -63,9 +78,12 @@ export function drawCar(ctx, car, isPlayer) {
     ctx.translate(car.x, car.y - spec.wid);
     ctx.fillStyle = '#fff';
     ctx.beginPath();
-    ctx.moveTo(0, 10); ctx.lineTo(-7, 0); ctx.lineTo(7, 0);
+    ctx.moveTo(0, 13); ctx.lineTo(-9, 0); ctx.lineTo(9, 0);
     ctx.closePath();
     ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 12px system-ui';
+    ctx.fillText('YOU', 0, -4);
     ctx.restore();
   }
 }

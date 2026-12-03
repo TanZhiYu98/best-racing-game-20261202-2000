@@ -1,15 +1,16 @@
 // draw-track.js — prerender the whole track once to an offscreen canvas,
 // then blit it every frame. Grass, kerbs, barrier, finish line, grid,
 // corner names and the painted KESTREL on the main straight.
-import { HALF_W, KERB, WALL, grassRng } from './track.js';
+import { HALF_W, KERB, WALL, grassRng, nearest, poseAt } from './track.js';
+import { drawScenery } from './draw-scenery.js';
 
 export function prerenderTrack(track) {
   const xs = track.samples.map((s) => s.x);
   const ys = track.samples.map((s) => s.y);
-  const minX = Math.min(...xs) - WALL - 80;
-  const minY = Math.min(...ys) - WALL - 80;
-  const maxX = Math.max(...xs) + WALL + 80;
-  const maxY = Math.max(...ys) + WALL + 80;
+  const minX = Math.min(...xs) - WALL - 148;
+  const minY = Math.min(...ys) - WALL - 148;
+  const maxX = Math.max(...xs) + WALL + 148;
+  const maxY = Math.max(...ys) + WALL + 148;
   const w = Math.ceil(maxX - minX);
   const h = Math.ceil(maxY - minY);
   const canvas = document.createElement('canvas');
@@ -17,17 +18,19 @@ export function prerenderTrack(track) {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   const rng = grassRng(7);
+  const theme = track.theme;
 
   // Grass base with seeded noise.
-  ctx.fillStyle = '#3f7a34';
+  ctx.fillStyle = theme.ground;
   ctx.fillRect(0, 0, w, h);
   for (let i = 0; i < 2600; i++) {
     const shade = 0.85 + rng() * 0.3;
-    ctx.fillStyle = `rgb(${Math.floor(63 * shade)},${Math.floor(122 * shade)},${Math.floor(52 * shade)})`;
+    ctx.fillStyle = `rgb(${theme.noise.map((channel) => Math.min(255, Math.floor(channel * shade))).join(',')})`;
     ctx.fillRect(rng() * w, rng() * h, 3, 3);
   }
   ctx.save();
   ctx.translate(-minX, -minY);
+  drawScenery(ctx, track, rng, { minX, minY, w, h });
 
   // Sand run-off outside the hairpin (the tightest corner).
   let hairpin = 0;
@@ -36,9 +39,10 @@ export function prerenderTrack(track) {
     if (Math.abs(track.samples[i].k) > maxK) { maxK = Math.abs(track.samples[i].k); hairpin = i; }
   }
   const hp = track.samples[hairpin];
-  ctx.fillStyle = '#c9b078';
+  ctx.fillStyle = theme.runoff;
   ctx.beginPath();
-  ctx.arc(hp.x + hp.nx * (WALL + 40), hp.y + hp.ny * (WALL + 40), 170, 0, Math.PI * 2);
+  const outside = -Math.sign(hp.k) * (WALL + 40);
+  ctx.arc(hp.x + hp.nx * outside, hp.y + hp.ny * outside, 170, 0, Math.PI * 2);
   ctx.fill();
 
   // Barrier ribbon (red/white blocks) at the wall line, both sides.
@@ -47,10 +51,18 @@ export function prerenderTrack(track) {
     for (let i = 0; i < n; i += 2) {
       const s = track.samples[i];
       const s2 = track.samples[(i + 1) % n];
-      ctx.fillStyle = (Math.floor(i / 2) % 2 === 0) ? '#d23b2e' : '#f2ede2';
+      const x = s.x + s.nx * side * WALL;
+      const y = s.y + s.ny * side * WALL;
+      const nextX = s2.x + s2.nx * side * WALL;
+      const nextY = s2.y + s2.ny * side * WALL;
+      if (Math.hypot(nextX - x, nextY - y) > 27) continue;
+      const other = nearest(track, x, y, -1);
+      const separation = Math.abs(i - other.i);
+      if (Math.min(separation, n - separation) > 8 && other.dist < WALL - 4) continue;
+      ctx.fillStyle = theme.barriers[(i / 2) % 2];
       ctx.beginPath();
-      ctx.moveTo(s.x + s.nx * side * WALL, s.y + s.ny * side * WALL);
-      ctx.lineTo(s2.x + s2.nx * side * WALL, s2.y + s2.ny * side * WALL);
+      ctx.moveTo(x, y);
+      ctx.lineTo(nextX, nextY);
       ctx.lineTo(s2.x + s2.nx * side * (WALL + 10), s2.y + s2.ny * side * (WALL + 10));
       ctx.lineTo(s.x + s.nx * side * (WALL + 10), s.y + s.ny * side * (WALL + 10));
       ctx.closePath();
@@ -58,29 +70,27 @@ export function prerenderTrack(track) {
     }
   }
 
-  // Road polygon (left edge forward, right edge back).
-  ctx.fillStyle = '#33363b';
+  // Round joins keep the verge continuous where the inside radius is tight.
   ctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    const s = track.samples[i];
-    const x = s.x + s.nx * HALF_W;
-    const y = s.y + s.ny * HALF_W;
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
-  for (let i = n - 1; i >= 0; i--) {
-    const s = track.samples[i];
-    ctx.lineTo(s.x - s.nx * HALF_W, s.y - s.ny * HALF_W);
-  }
+  for (const p of track.samples) ctx.lineTo(p.x, p.y);
   ctx.closePath();
-  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = theme.edge;
+  ctx.lineWidth = HALF_W * 2;
+  ctx.stroke();
+  ctx.strokeStyle = theme.asphalt;
+  ctx.lineWidth -= 5;
+  ctx.stroke();
 
   // Kerbs where the corner is sharp (alternating red/white), both edges.
   for (const side of [-1, 1]) {
     for (let i = 0; i < n; i++) {
       const s = track.samples[i];
       if (!s.kerb) continue;
+      const edge = nearest(track, s.x + s.nx * side * (HALF_W + 2), s.y + s.ny * side * (HALF_W + 2), -1);
+      if (edge.dist < HALF_W - 3) continue;
       const s2 = track.samples[(i + 1) % n];
-      ctx.fillStyle = (i % 4 < 2) ? '#d23b2e' : '#f2ede2';
+      ctx.fillStyle = theme.kerbs[Math.floor(i / 2) % 2];
       ctx.beginPath();
       ctx.moveTo(s.x + s.nx * side * HALF_W, s.y + s.ny * side * HALF_W);
       ctx.lineTo(s2.x + s2.nx * side * HALF_W, s2.y + s2.ny * side * HALF_W);
@@ -89,20 +99,6 @@ export function prerenderTrack(track) {
       ctx.closePath();
       ctx.fill();
     }
-  }
-
-  // White edge lines.
-  ctx.strokeStyle = 'rgba(240,240,235,0.85)';
-  ctx.lineWidth = 3;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    for (let i = 0; i <= n; i++) {
-      const s = track.samples[i % n];
-      const x = s.x + s.nx * side * (HALF_W - 4);
-      const y = s.y + s.ny * side * (HALF_W - 4);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
   }
 
   // Chequered finish band at s = 0, across the road.
@@ -148,18 +144,13 @@ export function prerenderTrack(track) {
   ctx.font = 'bold 64px system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
   ctx.textAlign = 'center';
-  ctx.fillText('KESTREL', 0, 22);
+  ctx.fillText(theme.word, 0, 22);
   ctx.restore();
 
   // Corner name boards outside the track.
-  const names = [
-    { s: 0.12, text: 'STOOP' },
-    { s: 0.48, text: 'THE HOOK' },
-    { s: 0.72, text: 'TALON' },
-  ];
   ctx.font = 'bold 34px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  for (const { s, text } of names) {
+  for (const [s, text] of track.def.boards) {
     const idx = Math.floor(s * n) % n;
     const sm = track.samples[idx];
     const x = sm.x + sm.nx * (WALL + 70);
@@ -170,9 +161,44 @@ export function prerenderTrack(track) {
     ctx.fillStyle = '#f2ede2';
     ctx.fillText(text, x, y + 4);
   }
+  drawPads(ctx, track);
 
   ctx.restore();
   return { canvas, minX, minY, width: w, height: h };
+}
+
+function drawPads(ctx, track, time) {
+  for (const pad of track.pads) {
+    const { x, y, heading } = poseAt(track, pad.s, pad.lateral);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(heading);
+    ctx.beginPath();
+    const glow = time !== undefined;
+    const inset = glow ? 4 : 0;
+    ctx.roundRect(-pad.len / 2 - inset, -pad.halfW - inset, pad.len + 2 * inset, 2 * (pad.halfW + inset), 8);
+    ctx.fillStyle = glow ? `rgba(90,168,255,${0.15 + 0.10 * Math.sin(time * 6)})` : '#17253d';
+    ctx.fill();
+    if (!glow) {
+      ctx.strokeStyle = '#5aa8ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffb347';
+      ctx.lineWidth = 5;
+      for (let lane = -1; lane <= 1; lane++) {
+        ctx.beginPath();
+        ctx.moveTo(lane * 27 - 8, -18);
+        ctx.lineTo(lane * 27 + 7, 0);
+        ctx.lineTo(lane * 27 - 8, 18);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+export function drawPadGlow(ctx, track, time) {
+  drawPads(ctx, track, time);
 }
 
 export function drawTrack(ctx, prerendered, skidCanvas) {
@@ -192,7 +218,6 @@ export function drawGantry(ctx, track, lights) {
   ctx.fillStyle = '#22252a';
   ctx.fillRect(-6, -HALF_W - 26, 12, 22);
   ctx.fillRect(-6, HALF_W + 4, 12, 22);
-  ctx.fillRect(-8, -HALF_W - 26, 16, 2 * HALF_W + 52);
   // Five lamps: lit red until GO, then dark.
   for (let i = 0; i < 5; i++) {
     const lx = -40 + i * 20;

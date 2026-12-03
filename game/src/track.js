@@ -3,6 +3,7 @@
 // arc length s, smoothed signed curvature k, a racing-line offset and a
 // kerb flag. World y points down.
 import { makeRng } from './rng.js';
+import { TRACKS } from './tracks.js';
 
 // The Kestrel Hook: 20 control points, Catmull-Rom, resampled every 8 px.
 // The hairpin (points 13-17) is a genuine U-turn spread over five points,
@@ -33,15 +34,15 @@ function catmull(p0, p1, p2, p3, t) {
   );
 }
 
-function densePoints() {
-  const n = CONTROL.length;
+function densePoints(control) {
+  const n = control.length;
   const pts = [];
   const SUB = 24;
   for (let i = 0; i < n; i++) {
-    const p0 = CONTROL[(i - 1 + n) % n];
-    const p1 = CONTROL[i];
-    const p2 = CONTROL[(i + 1) % n];
-    const p3 = CONTROL[(i + 2) % n];
+    const p0 = control[(i - 1 + n) % n];
+    const p1 = control[i];
+    const p2 = control[(i + 1) % n];
+    const p3 = control[(i + 2) % n];
     for (let j = 0; j < SUB; j++) {
       const t = j / SUB;
       pts.push([catmull(p0[0], p1[0], p2[0], p3[0], t), catmull(p0[1], p1[1], p2[1], p3[1], t)]);
@@ -89,8 +90,8 @@ function smooth(values, window) {
   return out;
 }
 
-export function buildTrack() {
-  const pts = resample(densePoints(), 8);
+export function buildTrack(def = TRACKS.hook) {
+  const pts = resample(densePoints(def.points ?? CONTROL), 8);
   const n = pts.length;
   const samples = new Array(n);
   let length = 0;
@@ -141,6 +142,9 @@ export function buildTrack() {
     }
   }
   return {
+    def, id: def.id, name: def.name, blurb: def.blurb, theme: def.theme,
+    pads: def.pads.map(([s, lateral]) => ({ s, lateral, len: 96, halfW: 34 })),
+    cornerCount: samples.filter((p, i) => p.kerb && !samples[(i + n - 1) % n].kerb).length,
     samples, length, checkpointS: length / 2, gridSlots,
     finishIndex: 0,
   };

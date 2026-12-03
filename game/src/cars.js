@@ -54,7 +54,7 @@ export function makeCar(model, livery, pose) {
     lap: 0, s: pose.s, idx: pose.index, armed: false,
     progress: pose.s, finished: false, finishTime: 0,
     bestLap: 0, lapStart: 0, drifting: false, surface: 0,
-    prevS: pose.s,
+    prevS: pose.s, boost: 0, padContact: null,
   };
 }
 

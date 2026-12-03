@@ -13,9 +13,12 @@ export function stepCar(car, ctl, track, dt, fx) {
   let vL = car.vx * rx + car.vy * ry;
 
   const surf = car.surface;
-  const gripMul = surf === SURFACE.ROAD ? 1 : surf === SURFACE.KERB ? 0.95 : 0.55;
+  const gripMul = surf === SURFACE.ROAD ? track.def.grip : surf === SURFACE.KERB ? 0.95 : track.def.runoffGrip;
 
-  if (ctl.throttle) vF += spec.accel * (1 - vF / spec.top) * dt;
+  car.boost = Math.max(0, car.boost - dt);
+  const top = spec.top * (car.boost > 0 ? 1.22 : 1);
+  if (ctl.throttle) vF += spec.accel * (1 - vF / top) * dt;
+  if (car.boost > 0) vF += Math.max(0, Math.min(360 * dt, top - vF));
   if (ctl.brake) {
     if (vF > 20) vF -= spec.brake * dt;
     else vF = Math.max(-80, vF - 120 * dt);
@@ -27,7 +30,7 @@ export function stepCar(car, ctl, track, dt, fx) {
   // road one (the Moth keeps the most). The pull only bites above the target,
   // so the car still accelerates out of a slow grass entry.
   if (surf === SURFACE.GRASS) {
-    const grassTarget = spec.top * spec.grassKeep * 0.7;
+    const grassTarget = spec.top * spec.grassKeep * track.def.runoffSpeed;
     if (vF > grassTarget) vF -= (vF - grassTarget) * 5 * dt;
   }
 
@@ -60,6 +63,16 @@ export function stepCar(car, ctl, track, dt, fx) {
   car.idx = near.i;
   car.s = track.samples[near.i].s;
   car.surface = surfaceAt(near.offset);
+  const pad = track.pads.find((plate) => {
+    const distance = Math.abs(plate.s - car.s);
+    return Math.min(distance, track.length - distance) <= plate.len / 2
+      && Math.abs(plate.lateral - near.offset) <= plate.halfW;
+  });
+  if (pad && pad !== car.padContact && vF > 40) {
+    car.boost = 0.9;
+    fx?.boostKick(car);
+  }
+  car.padContact = pad;
   if (car.surface === SURFACE.WALL) {
     // Push back inside the barrier line, reflect the normal velocity.
     const s = track.samples[near.i];
@@ -78,6 +91,7 @@ export function stepCar(car, ctl, track, dt, fx) {
 
   car.drifting = Math.abs(vL) > 40 && Math.abs(vF) > 80;
   if (fx) {
+    if (car.boost > 0) fx.flame(car);
     if (car.drifting || (ctl.brake && Math.abs(vF) > 200)) fx.skid(car);
     if (car.surface === SURFACE.GRASS && Math.abs(vF) > 60) fx.dust(car);
   }

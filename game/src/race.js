@@ -1,11 +1,11 @@
 // race.js — race state machine: countdown, laps, positions, results.
 // Phases: menu -> countdown -> racing -> finished -> results.
 import { makeRng, range } from './rng.js';
-import { makeCar, MODEL_ORDER } from './cars.js';
+import { makeCar, MODEL_ORDER, PLAYER_LIVERY, RIVAL_LIVERIES } from './cars.js';
 import { stepCar } from './physics.js';
 import { resolveCarContacts } from './collisions.js';
 import { driveRival, makeRivals } from './rivals.js';
-import { poseAt } from './track.js';
+import { recordSplits } from './timing.js';
 
 export const DT = 1 / 120;
 export const LAPS = 3;
@@ -17,15 +17,21 @@ export function newRace(seed, playerModel, track) {
   const rivalModels = [models[(seed + 1) % 3], models[(seed + 2) % 3], models[seed % 3]];
   const cars = [];
   const slots = track.gridSlots;
-  const player = makeCar(playerModel, 'player', slots[2]);
+  const player = makeCar(playerModel, PLAYER_LIVERY[playerModel], slots[2]);
   cars.push(player);
   const drivers = makeRivals(rng, rivalModels);
-  const liveries = ['#e53238', '#8b5cf6', '#f2f2f2'];
   for (let i = 0; i < 3; i++) {
     const slot = slots[i === 0 ? 0 : i === 1 ? 1 : 3];
-    const car = makeCar(rivalModels[i], liveries[i], slot);
+    const car = makeCar(rivalModels[i], RIVAL_LIVERIES[i], slot);
     cars.push(car);
   }
+  const names = ['You', 'Rook', 'Iris', 'Vale'];
+  cars.forEach((car, index) => {
+    Object.assign(car, {
+      name: names[index], tag: names[index].slice(0, 3).toUpperCase(),
+      progress: car.s - track.length, preStart: true, nextSplit: 0, splits: [],
+    });
+  });
   return {
     phase: 'countdown', t: 0, tick: 0, seed,
     goAt: 5 * 0.6 + range(rng, 0.3, 0.9),
@@ -45,12 +51,18 @@ export function lightsOn(race) {
 }
 
 export function updateLap(car, race) {
+  if (car.finished) return;
   const track = race.track;
   const L = track.length;
   const newS = car.s;
   const prevS = car.prevS;
   if (!car.armed && Math.abs(newS - L / 2) < 60) car.armed = true;
-  if (prevS > 0.75 * L && newS < 0.25 * L && car.armed) {
+  const crossesForward = prevS > 0.75 * L && newS < 0.25 * L;
+  const crossesBack = prevS < 0.25 * L && newS > 0.75 * L;
+  if (car.preStart && crossesForward) {
+    car.preStart = false;
+    car.armed = false;
+  } else if (crossesForward && car.armed) {
     car.lap++;
     car.armed = false;
     const lapTime = race.t - race.raceStart - car.lapStart;
@@ -60,13 +72,14 @@ export function updateLap(car, race) {
       car.finished = true;
       car.finishTime = race.t - race.raceStart;
     }
-  } else if (prevS < 0.25 * L && newS > 0.75 * L) {
+  } else if (crossesBack && !car.preStart) {
     // Crossed the line backwards: undo the lap.
-    car.lap = Math.max(0, car.lap - 1);
-    car.armed = true;
+    if (car.lap === 0) car.preStart = true;
+    else car.lap--;
+    car.armed = !car.preStart;
   }
   car.prevS = newS;
-  car.progress = car.lap * L + newS;
+  car.progress = (car.preStart ? -1 : car.lap) * L + newS;
 }
 
 export function positions(race) {
@@ -84,29 +97,33 @@ export function playerPosition(race) {
   return positions(race).indexOf(race.player) + 1;
 }
 
-function settleRemaining(race, fx) {
-  // Simulate the unfinished rivals silently for up to 30 s of race time.
+function settleRemaining(race) {
+  // Finish timing offscreen while keeping the last visible positions.
+  const poses = race.cars.map(({ x, y, heading, s, idx, vx, vy }) => ({ x, y, heading, s, idx, vx, vy }));
   const maxTicks = 30 * 120;
   let ticks = 0;
   while (race.cars.some((c) => !c.finished) && ticks < maxTicks) {
-    stepRaceTick(race, { steer: 0, throttle: 0, brake: 0, handbrake: 0 }, fx, true);
+    race.t += DT;
+    race.tick++;
+    stepRaceTick(race, {}, null);
     ticks++;
   }
+  race.cars.forEach((car, index) => Object.assign(car, poses[index]));
   for (const car of race.cars) {
     if (!car.finished) {
       const remaining = race.laps * race.track.length - car.progress;
-      const avg = Math.max(100, remaining / Math.max(1, 30 - ticks / 120));
+      const avg = Math.max(100, Math.hypot(car.vx, car.vy));
       car.finishTime = (race.t - race.raceStart) + remaining / avg;
       car.finished = true;
     }
   }
   race.results = positions(race).map((car, i) => ({
-    place: i + 1, model: car.model, livery: car.livery,
+    place: i + 1, name: car.name, model: car.model, livery: car.livery,
     total: car.finishTime, bestLap: car.bestLap, isPlayer: car === race.player,
   }));
 }
 
-function stepRaceTick(race, playerCtl, fx, silent) {
+function stepRaceTick(race, playerCtl, fx) {
   const track = race.track;
   const isFinalHalfLap = race.player.progress > (race.laps - 0.5) * track.length;
   for (let i = 0; i < race.cars.length; i++) {
@@ -119,6 +136,7 @@ function stepRaceTick(race, playerCtl, fx, silent) {
     }
     stepCar(car, ctl, track, DT, fx);
     updateLap(car, race);
+    recordSplits(car, race);
   }
   resolveCarContacts(race.cars, fx);
 }
@@ -128,6 +146,7 @@ export function stepRace(race, playerCtl, fx) {
   race.t += DT;
   race.tick++;
   if (race.phase === 'countdown') {
+    if (race.tick % 14 === 0) for (const car of race.cars) fx?.exhaust(car);
     if (race.t >= race.goAt) {
       race.phase = 'racing';
       race.raceStart = race.t;
@@ -136,7 +155,7 @@ export function stepRace(race, playerCtl, fx) {
     }
     return;
   }
-  stepRaceTick(race, playerCtl, fx, false);
+  stepRaceTick(race, playerCtl, fx);
   // Wrong-way detection for the player.
   const player = race.player;
   const sample = race.track.samples[player.idx];
@@ -151,16 +170,16 @@ export function stepRace(race, playerCtl, fx) {
     race.finishedAt = race.t;
   }
   if (race.phase === 'finished' && (race.cars.every((c) => c.finished) || race.t - race.finishedAt > 3)) {
-    settleRemaining(race, fx);
+    settleRemaining(race);
     race.phase = 'results';
   }
 }
 
-export function forceResults(race, fx) {
+export function forceResults(race) {
   // Settle the unfinished rivals now and show the results (used by the
   // staged end screenshot, which wants the car just past the line).
   if (race.phase !== 'results') {
-    settleRemaining(race, fx);
+    settleRemaining(race);
     race.phase = 'results';
   }
 }

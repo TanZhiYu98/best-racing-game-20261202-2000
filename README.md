@@ -4,12 +4,10 @@
 [![rank](https://make.fun/badge/best-racing-game-20261202-2000/TanZhiYu98/best-racing-game-20261202-2000/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 [![reward](https://make.fun/badge/best-racing-game-20261202-2000/TanZhiYu98/best-racing-game-20261202-2000/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 
-Kestrel Hook GP is an original top-down 2D circuit racer: three laps of the
-Kestrel Hook against three AI rivals, on a closed loop with a hairpin that
-curls back inside itself, a fast Stoop and the Talon esses. Brake early into
-the hairpin or slide wide onto the grass and lose the time; the rivals
-rubber-band to keep the field close until the last half-lap, so the finish
-is earned.
+Kestrel Hook GP is an original top-down racer with two circuits and three AI rivals.
+Brake into the Hook's tight hairpin or carry speed down the Saltfin's long salt-flat
+straights before braking for the Gill. Two boost pads on each circuit reward a
+detour from the racing line, and the live timing tower shows gaps to the leader.
 
 Three cars, each with its own character: the Bulldog (orange muscle coupe,
 fastest on the straights, weakest on grass), the Wasp (yellow open-wheeler,
@@ -19,8 +17,9 @@ race 3 laps with a countdown start, lap counter, speed readout, minimap and
 a results screen.
 
 Play it: `node serve.ts`, then open http://localhost:8080. No build step, no
-network — every file the game loads sits under `game/`. `?shot=start|play|end|select`
-with `?seed=` and `?car=` stages a deterministic frame for screenshots.
+network — every file the game loads sits under `game/`. Use the left and right
+arrows to pick a car and the up and down arrows to choose a circuit. The
+`?shot=cover|start|play|end|select` modes take `seed`, `car` and `track` parameters.
 
 Controls: Arrow keys / WASD to drive, Space handbrake, P or Esc pauses,
 R restarts, M returns to the menu. Enter starts from car select.

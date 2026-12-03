@@ -13,7 +13,7 @@ export function updateCamera(cam, car, dt, rng) {
   const rate = 1 - Math.exp(-6 * dt);
   cam.x += (tx - cam.x) * rate;
   cam.y += (ty - cam.y) * rate;
-  const targetZoom = 1.15 - 0.35 * Math.min(1, speed / car.spec.top);
+  const targetZoom = Math.max(0.62, 1.15 - 0.35 * Math.min(1, speed / car.spec.top) - (car.boost > 0 ? 0.08 : 0));
   cam.zoom += (targetZoom - cam.zoom) * (1 - Math.exp(-3 * dt));
   cam.shake *= Math.exp(-8 * dt);
 }

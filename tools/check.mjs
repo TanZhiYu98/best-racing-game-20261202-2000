@@ -56,30 +56,53 @@ try {
   if (screen !== 'select') fail(`plain page screen is ${screen}, expected select`);
 
   // Every staged shot: loads, marks ready, no errors.
-  for (const shot of ['start', 'play', 'end', 'select']) {
-    await page.goto(`${BASE}/?shot=${shot}&seed=7&car=moth`, { waitUntil: 'load' });
-    try {
-      await page.waitForSelector('html[data-shot-ready="1"]', { timeout: 15000 });
-    } catch {
-      fail(`shot ${shot}: data-shot-ready never set`);
+  for (const track of ['hook', 'saltfin']) {
+    for (const shot of ['cover', 'start', 'play', 'end', 'select']) {
+      const url = `${BASE}/?shot=${shot}&seed=7&car=moth&track=${track}`;
+      async function capture() {
+        await page.goto(url, { waitUntil: 'load' });
+        await page.waitForSelector('html[data-shot-ready="1"]', { timeout: 15000 });
+        const state = await page.evaluate(() => {
+          const { trackId, screen, phase } = window.__kestrel;
+          return { trackId, screen, phase };
+        });
+        const expectedPhase = { cover: 'racing', play: 'racing', start: 'countdown', end: 'results', select: '' };
+        if (state.trackId !== track || state.phase !== expectedPhase[shot]
+          || state.screen !== (shot === 'select' ? 'select' : 'race')) {
+          fail(`wrong state for ${url}: ${JSON.stringify(state)}`);
+        }
+        return page.screenshot({ type: 'jpeg', quality: 82 });
+      }
+      const first = await capture();
+      const second = await capture();
+      if (!first.equals(second)) fail(`shot ${track}/${shot} is not byte-identical on reload`);
+      else console.log(`${track}/${shot}: ready, repeat byte-identical`);
     }
-    await page.waitForTimeout(300);
   }
 
   // Drive with scripted keys and watch the lap advance. The driver is a
   // small autopilot in this script: it reads the player and the racing line
   // from the page and presses the arrow keys, so the lap is genuinely won
   // through input rather than by calling the game's own AI.
+  await page.clock.install();
+  for (const track of ['hook', 'saltfin']) await driveTrack(track);
+} finally {
+  await browser.close();
+  stopServer();
+}
+
+async function driveTrack(track) {
   await page.goto(`${BASE}/`, { waitUntil: 'load' });
-  await page.waitForTimeout(500);
+  await page.clock.runFor(64);
+  if (track === 'saltfin') await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter'); // select the Moth and start
-  await page.waitForTimeout(500);
+  await page.clock.runFor(64);
+  if (await page.evaluate(() => window.__kestrel.trackId) !== track) fail(`could not select ${track}`);
   const lap0 = await page.evaluate(() => window.__kestrel?.lap);
-  const t0 = Date.now();
   let lap1 = lap0;
   let phase = '';
   await page.keyboard.down('ArrowUp');
-  while (Date.now() - t0 < 120000) {
+  for (let i = 0; i < 1000; i++) {
     const state = await page.evaluate(() => {
       const race = window.__kestrel?.race;
       if (!race) return null;
@@ -115,17 +138,14 @@ try {
     } else {
       await page.keyboard.up('ArrowDown');
     }
-    await page.waitForTimeout(120);
+    await page.clock.runFor(120);
   }
   await page.keyboard.up('ArrowUp');
   await page.keyboard.up('ArrowLeft');
   await page.keyboard.up('ArrowRight');
   await page.keyboard.up('ArrowDown');
-  console.log(`drive: lap ${lap0} -> ${lap1}, phase ${phase}`);
+  console.log(`${track} drive: lap ${lap0} -> ${lap1}, phase ${phase}`);
   if (!(lap1 > lap0)) fail(`lap counter did not advance during the drive (lap ${lap0} -> ${lap1}, phase ${phase})`);
-} finally {
-  await browser.close();
-  stopServer();
 }
 
 if (errors.length) fail(`console/page errors: ${JSON.stringify(errors)}`);

@@ -8,6 +8,8 @@ import { resolveCarContacts } from '../../game/src/collisions.js';
 import { newRace, stepRace, updateLap, positions, togglePause, restartRace, DT } from '../../game/src/race.js';
 import { driveRival } from '../../game/src/rivals.js';
 import { makeRng } from '../../game/src/rng.js';
+import { TRACKS } from '../../game/src/tracks.js';
+import { timingRows } from '../../game/src/timing.js';
 
 const NOFX = null;
 
@@ -20,6 +22,7 @@ function placeCar(track, model, s, lateral = 0) {
   car.idx = pose.index;
   car.s = pose.s;
   car.prevS = pose.s;
+  car.preStart = false;
   return car;
 }
 
@@ -36,8 +39,9 @@ function stateHash(race) {
   return h >>> 0;
 }
 
-test('track is closed and does not overlap itself', () => {
-  const track = buildTrack();
+for (const definition of Object.values(TRACKS)) {
+test(`${definition.name} is closed and does not overlap itself`, () => {
+  const track = buildTrack(definition);
   const { samples, length } = track;
   assert.ok(length > 5000, `track length ${length} should be over 5000 px`);
   // Sections that are far apart along the track must stay further apart than
@@ -70,11 +74,12 @@ test('track is closed and does not overlap itself', () => {
     }
   }
   // Length is stable across builds.
-  assert.equal(buildTrack().length, length);
+  assert.equal(buildTrack(definition).length, length);
 });
+}
 
 test('grass terminal speed is well under road speed', () => {
-  const track = buildTrack();
+  const track = buildTrack({ ...TRACKS.hook, pads: [] });
   // Steer along a line at a fixed lateral offset so each car stays on its
   // surface while the track curves beneath it.
   function followLine(car, lateral) {
@@ -135,6 +140,7 @@ test('laps count once forward, undo backwards, need the checkpoint', () => {
   const track = buildTrack();
   const race = newRace(7, 'moth', track);
   const car = race.player;
+  car.preStart = false;
   const L = track.length;
   car.armed = true;
   car.prevS = 0.8 * L; car.s = 0.05 * L;
@@ -151,8 +157,9 @@ test('laps count once forward, undo backwards, need the checkpoint', () => {
   assert.equal(car.lap, 0);
 });
 
-test('a full AI race ends after 3 laps with results in order, and restarts', () => {
-  const track = buildTrack();
+for (const definition of Object.values(TRACKS)) {
+test(`a full AI race on ${definition.name} ends after 3 laps and restarts`, () => {
+  const track = buildTrack(definition);
   const race = newRace(7, 'moth', track);
   const driver = { model: 'moth', skill: 0.99, bias: 0, mistakeChance: 0, lateBrakeTimer: 0, inCorner: false };
   let ticks = 0;
@@ -163,6 +170,7 @@ test('a full AI race ends after 3 laps with results in order, and restarts', () 
   }
   assert.equal(race.phase, 'results', `race did not finish in 300 s (phase ${race.phase}, lap ${race.player.lap})`);
   assert.equal(race.results.length, 4);
+  assert.ok(race.cars.every((car) => car.lap === 3), 'every driver must cross the finish');
   for (let i = 1; i < race.results.length; i++) {
     assert.ok(race.results[i].total >= race.results[i - 1].total, 'results out of order');
   }
@@ -171,6 +179,7 @@ test('a full AI race ends after 3 laps with results in order, and restarts', () 
   assert.equal(race.player.lap, 0);
   assert.equal(race.tick, 0);
 });
+}
 
 test('pause gives 0 ticks', () => {
   const track = buildTrack();
@@ -199,8 +208,9 @@ test('the same seed gives the same state after 6000 ticks', () => {
   assert.equal(run(), run());
 });
 
-test('AI-only races on seeds 1..20 finish with a spread under 4 s', () => {
-  const track = buildTrack();
+for (const definition of Object.values(TRACKS)) {
+test(`${definition.name} AI seeds 1–20 finish within 4 s of each other`, () => {
+  const track = buildTrack(definition);
   for (let seed = 1; seed <= 20; seed++) {
     const race = newRace(seed, 'moth', track);
     const driver = { model: 'moth', skill: 0.99, bias: 0, mistakeChance: 0, lateBrakeTimer: 0, inCorner: false };
@@ -211,14 +221,17 @@ test('AI-only races on seeds 1..20 finish with a spread under 4 s', () => {
       ticks++;
     }
     assert.equal(race.phase, 'results', `seed ${seed} did not finish`);
+    assert.ok(race.cars.every((car) => car.lap === 3), `seed ${seed}: a rival failed to finish`);
     const times = race.results.map((r) => r.total);
     const spread = Math.max(...times) - Math.min(...times);
     assert.ok(spread < 4, `seed ${seed}: spread ${spread.toFixed(2)} s over 4 s`);
   }
 });
+}
 
-test('braking early into the hairpin beats braking late', () => {
-  const track = buildTrack();
+for (const definition of Object.values(TRACKS)) {
+test(`early braking into the tightest corner at ${definition.name} beats late braking`, () => {
+  const track = buildTrack(definition);
   // The hairpin is the tightest corner: find its sample index.
   let hairpin = 0;
   let maxK = 0;
@@ -257,4 +270,49 @@ test('braking early into the hairpin beats braking late', () => {
   const early = run(false);
   const late = run(true);
   assert.ok(early < late, `braking early (${early.toFixed(2)} s) should beat braking late (${late.toFixed(2)} s)`);
+});
+}
+
+test('a boost pad beats driving beside it and expires', () => {
+  const track = buildTrack();
+  const pad = track.pads[0];
+  function drive(lateral) {
+    const car = placeCar(track, 'moth', pad.s - 300, lateral);
+    car.vx = 300 * Math.cos(car.heading);
+    car.vy = 300 * Math.sin(car.heading);
+    for (let i = 0; i < 240; i++) advance(car, lateral);
+    return car;
+  }
+  function advance(car, lateral) {
+    const target = poseAt(track, car.s + 160, lateral);
+    const diff = Math.atan2(target.y - car.y, target.x - car.x) - car.heading;
+    const steer = Math.max(-1, Math.min(1, Math.atan2(Math.sin(diff), Math.cos(diff)) * 2.5));
+    stepCar(car, { steer, throttle: 1 }, track, DT, null);
+  }
+  const boosted = drive(pad.lateral);
+  const control = drive(pad.lateral + 60);
+  assert.ok(boosted.s - control.s > 40, `boost gained ${boosted.s - control.s} px`);
+  for (let i = 0; i < 120; i++) advance(boosted, pad.lateral);
+  assert.equal(boosted.boost, 0);
+});
+
+test('start-line progress stays continuous and the live tower reports valid gaps', () => {
+  const track = buildTrack();
+  const race = newRace(7, 'moth', track);
+  const driver = { skill: 0.99, bias: 0, mistakeChance: 0, lateBrakeTimer: 0 };
+  for (let i = 0; i < Math.ceil((race.goAt + 30) / DT); i++) {
+    const before = race.cars.map((car) => car.progress);
+    stepRace(race, driveRival(race.player, driver, track, race.player.progress, false, race.rng, DT), null);
+    for (let j = 0; j < before.length; j++) assert.ok(race.cars[j].progress - before[j] > -track.length / 2);
+  }
+  const rows = timingRows(race, positions(race));
+  assert.equal(rows[0].gapText, 'LEAD');
+  const gaps = rows.map((row) => row.place === 1 ? 0 : Number(row.gapText));
+  assert.ok(gaps.every((gap, i) => gap >= 0 && (!i || gap + 0.05 >= gaps[i - 1])), gaps.join(', '));
+});
+
+test('every car has a real livery', () => {
+  for (const model of Object.keys(CARS)) {
+    for (const car of newRace(7, model, buildTrack()).cars) assert.match(car.livery, /^#[0-9a-f]{6}$/i);
+  }
 });

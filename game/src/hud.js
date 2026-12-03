@@ -1,6 +1,7 @@
 // hud.js — lap, position, speed gauge, lap times, minimap, banners.
 import { kmh } from './cars.js';
-import { lightsOn, playerPosition } from './race.js';
+import { lightsOn, positions } from './race.js';
+import { timingRows } from './timing.js';
 import { speedOf } from './physics.js';
 
 function plate(ctx, x, y, w, h) {
@@ -19,7 +20,8 @@ function fmtTime(t) {
 
 export function drawHud(ctx, race, viewW, viewH) {
   const player = race.player;
-  const pos = playerPosition(race);
+  const order = positions(race);
+  const pos = order.indexOf(player) + 1;
   ctx.textBaseline = 'alphabetic';
   // Top-left: lap and position.
   plate(ctx, 16, 16, 210, 108);
@@ -28,10 +30,28 @@ export function drawHud(ctx, race, viewW, viewH) {
   ctx.textAlign = 'left';
   ctx.fillText(`LAP ${Math.min(player.lap + 1, race.laps)}/${race.laps}`, 30, 58);
   ctx.fillText(`P${pos}/4`, 30, 102);
-  ctx.font = '20px system-ui, sans-serif';
+  ctx.font = '14px system-ui, sans-serif';
   ctx.fillStyle = '#cfd6dd';
   const lastLap = player.bestLap ? fmtTime(player.bestLap) : '--:--.---';
-  ctx.fillText(`BEST ${lastLap}`, 140, 100);
+  ctx.textAlign = 'right';
+  ctx.fillText(`BEST ${lastLap}`, 214, 100);
+  plate(ctx, 16, 132, 210, 132);
+  for (const row of timingRows(race, order)) {
+    const y = 140 + 30 * (row.place - 1);
+    if (row.isPlayer) {
+      ctx.fillStyle = 'rgba(62,240,161,0.22)';
+      ctx.fillRect(22, y, 198, 28);
+    }
+    ctx.fillStyle = row.livery;
+    ctx.fillRect(55, y + 8, 12, 12);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillText(row.place, 32, y + 20);
+    ctx.fillText(row.tag, 79, y + 20);
+    ctx.textAlign = 'right';
+    ctx.fillText(row.gapText, 213, y + 20);
+  }
 
   // Top-right: minimap of the whole track with car dots.
   const track = race.track;
@@ -46,9 +66,9 @@ export function drawHud(ctx, race, viewW, viewH) {
   const minY = Math.min(...ys);
   const spanX = Math.max(...xs) - minX;
   const spanY = Math.max(...ys) - minY;
-  const scale = Math.min((mapW - 24) / spanX, (mapH - 24) / spanY);
+  const scale = Math.min((mapW - 24) / spanX, (mapH - 42) / spanY);
   const ox = mapX + (mapW - spanX * scale) / 2;
-  const oy = mapY + (mapH - spanY * scale) / 2;
+  const oy = mapY + (mapH - 20 - spanY * scale) / 2;
   ctx.strokeStyle = 'rgba(255,255,255,0.75)';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -77,6 +97,10 @@ export function drawHud(ctx, race, viewW, viewH) {
     }
   }
 
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 14px system-ui';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(track.name.toUpperCase(), mapX + 12, mapY + mapH - 11);
   // Bottom-right: speed gauge.
   const gx = viewW - 150;
   const gy = viewH - 130;
@@ -88,7 +112,7 @@ export function drawHud(ctx, race, viewW, viewH) {
   ctx.beginPath();
   ctx.arc(gx, gy, 52, Math.PI * 0.75, Math.PI * 2.25);
   ctx.stroke();
-  ctx.strokeStyle = '#3ef0a1';
+  ctx.strokeStyle = player.boost > 0 ? '#ff9b2e' : '#3ef0a1';
   ctx.beginPath();
   ctx.arc(gx, gy, 52, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * ratio));
   ctx.stroke();
@@ -97,8 +121,8 @@ export function drawHud(ctx, race, viewW, viewH) {
   ctx.textAlign = 'center';
   ctx.fillText(String(kmh(speed)), gx, gy + 16);
   ctx.font = '16px system-ui, sans-serif';
-  ctx.fillStyle = '#cfd6dd';
-  ctx.fillText('KM/H', gx, gy + 40);
+  ctx.fillStyle = player.boost > 0 ? '#ff9b2e' : '#cfd6dd';
+  ctx.fillText(player.boost > 0 ? 'BOOST' : 'KM/H', gx, gy + 40);
 
   // Centre-top banners.
   ctx.textAlign = 'center';

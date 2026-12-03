@@ -2,17 +2,18 @@
 // files with no network. URL params: ?shot=start|play|end|select,
 // ?seed= (default 7), ?car=bulldog|wasp|moth (default moth).
 import { buildTrack } from './track.js';
+import { TRACKS, TRACK_ORDER } from './tracks.js';
 import { newRace, stepRace, togglePause, restartRace, lightsOn, playerPosition, DT } from './race.js';
 import { makeInput } from './input.js';
 import { makeCamera, updateCamera, snapCamera, applyCamera } from './camera.js';
 import { makeEffects } from './effects.js';
-import { prerenderTrack, drawTrack, drawGantry } from './draw-track.js';
+import { prerenderTrack, drawTrack, drawGantry, drawPadGlow } from './draw-track.js';
 import { drawCar } from './draw-cars.js';
 import { drawHud, drawStartLights } from './hud.js';
-import { drawCarSelect, drawResults, handleSelectClick } from './menus.js';
+import { drawRaceSetup, drawResults, handleSetupClick } from './menus.js';
 import { stageShot, markShotReady } from './shots.js';
 import { makeRng } from './rng.js';
-import { kmh } from './cars.js';
+import { kmh, MODEL_ORDER } from './cars.js';
 import { speedOf } from './physics.js';
 
 const VIEW_W = 1280;
@@ -21,27 +22,40 @@ const VIEW_H = 800;
 const params = new URLSearchParams(location.search);
 const shotName = params.get('shot');
 const seed = Number(params.get('seed') || 7);
-const carModel = params.get('car') || 'moth';
+const carModel = MODEL_ORDER.includes(params.get('car')) ? params.get('car') : 'moth';
+const trackId = TRACK_ORDER.includes(params.get('track')) ? params.get('track') : 'hook';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 
-const track = buildTrack();
-const prerendered = prerenderTrack(track);
-const fx = makeEffects(prerendered.width, prerendered.height, -prerendered.minX, -prerendered.minY);
+const tracks = Object.fromEntries(TRACK_ORDER.map((id) => [id, buildTrack(TRACKS[id])]));
+const kits = new Map();
+function trackKit(id) {
+  if (!kits.has(id)) {
+    const track = tracks[id];
+    const backdrop = prerenderTrack(track);
+    const fx = makeEffects(backdrop.width, backdrop.height, -backdrop.minX, -backdrop.minY);
+    kits.set(id, { track, backdrop, fx });
+  }
+  return kits.get(id);
+}
 const cam = makeCamera();
 const camRng = makeRng(99);
 const input = makeInput(canvas);
 
 let screen = 'select'; // select | race
 let sel = carModel;
+let selTrack = trackId;
 let race = null;
+let kit;
 
-function startRace(model) {
-  race = newRace(seed, model, track);
+function startRace() {
+  kit = trackKit(selTrack);
+  race = newRace(seed, sel, kit.track);
   screen = 'race';
-  fx.reset();
+  kit.fx.reset();
+  frame.acc = 0;
   snapCamera(cam, race.player);
   input.clearEdges();
 }
@@ -65,24 +79,26 @@ input.setOnBlur(() => {
 
 function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  // Grass everywhere first: the camera can show past the prerendered
-  // track's world bounds, and that must read as grass, not black void.
-  ctx.fillStyle = '#3f7a34';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   if (screen === 'select') {
-    drawCarSelect(ctx, sel, VIEW_W, VIEW_H, track);
+    drawRaceSetup(ctx, sel, selTrack, tracks, VIEW_W, VIEW_H);
     return;
   }
+  const { track, backdrop, fx } = kit;
+  ctx.fillStyle = track.theme.ground;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   // Race screen.
   ctx.save();
   applyCamera(ctx, cam, VIEW_W, VIEW_H, camRng);
-  drawTrack(ctx, prerendered, fx.skidCanvas);
+  drawTrack(ctx, backdrop, fx.skidCanvas);
+  drawPadGlow(ctx, track, race.t);
   drawGantry(ctx, track, lightsOn(race));
   for (const car of race.cars) drawCar(ctx, car, car === race.player);
   fx.draw(ctx);
   ctx.restore();
   // Speed streaks and HUD in screen space.
-  fx.drawStreaks(ctx, VIEW_W, VIEW_H, Math.min(1, speedOf(race.player) / race.player.spec.top));
+  const player = race.player;
+  fx.drawStreaks(ctx, VIEW_W, VIEW_H, Math.min(1, speedOf(player) / player.spec.top),
+    Math.atan2(player.vy, player.vx), player.boost > 0, race.tick);
   drawHud(ctx, race, VIEW_W, VIEW_H);
   drawStartLights(ctx, race, VIEW_W);
   if (race.t < fx.goUntil) {
@@ -104,7 +120,7 @@ function render() {
     ctx.fillText(pos === 1 ? 'FINISH — P1' : `FINISH — P${pos}`, VIEW_W / 2, 165);
     drawResults(ctx, race, VIEW_W, VIEW_H);
   }
-  const status = `Lap ${Math.min(race.player.lap + 1, race.laps)} of ${race.laps}, position ${playerPosition(race)} of 4, ${kmh(speedOf(race.player))} km/h`;
+  const status = `${track.name} · Lap ${Math.min(player.lap + 1, race.laps)} of ${race.laps}, position ${playerPosition(race)} of 4, ${kmh(speedOf(player))} km/h`;
   if (statusEl.textContent !== status) statusEl.textContent = status;
 }
 
@@ -113,12 +129,13 @@ function frame(now) {
   frame.last = now;
   const dt = Math.min(0.25, dtMs / 1000);
   if (screen === 'race' && race && !race.frozen) {
+    const { fx } = kit;
     frame.acc = (frame.acc ?? 0) + dt;
     while (frame.acc >= DT) {
       frame.acc -= DT;
       if (input.wasPressed('KeyP') || input.wasPressed('Escape')) togglePause(race);
       if (input.wasPressed('KeyR')) restartRace(race, fx);
-      if (input.wasPressed('KeyM')) { screen = 'select'; race = null; }
+      if (input.wasPressed('KeyM')) { screen = 'select'; race = null; break; }
       const ctl = input.readControls();
       for (const car of race.cars) car.braking = ctl.brake && car === race.player;
       stepRace(race, ctl, fx);
@@ -132,9 +149,10 @@ function frame(now) {
       const view = canvas.getBoundingClientRect();
       const x = (click.x / view.width) * VIEW_W;
       const y = (click.y / view.height) * VIEW_H;
-      const res = handleSelectClick(x, y, sel, VIEW_W, VIEW_H);
+      const res = handleSetupClick(x, y, sel, selTrack, VIEW_W);
       sel = res.sel;
-      if (res.start) startRace(sel);
+      selTrack = res.selTrack;
+      if (res.start) startRace();
     }
     if (input.wasPressed('ArrowLeft') || input.wasPressed('KeyA')) {
       const order = ['bulldog', 'wasp', 'moth'];
@@ -144,7 +162,10 @@ function frame(now) {
       const order = ['bulldog', 'wasp', 'moth'];
       sel = order[(order.indexOf(sel) + 1) % 3];
     }
-    if (input.wasPressed('Enter')) startRace(sel);
+    if (['ArrowDown', 'ArrowUp', 'KeyW', 'KeyS'].some((key) => input.wasPressed(key))) {
+      selTrack = TRACK_ORDER[1 - TRACK_ORDER.indexOf(selTrack)];
+    }
+    if (input.wasPressed('Enter')) startRace();
     input.clearEdges();
   }
   render();
@@ -152,7 +173,8 @@ function frame(now) {
 }
 
 if (shotName) {
-  const staged = stageShot(shotName, params, track, fx);
+  if (shotName !== 'select') kit = trackKit(trackId);
+  const staged = stageShot(shotName, seed, carModel, tracks[trackId], kit?.fx);
   sel = staged.sel;
   race = staged.race;
   screen = staged.screen === 'select' ? 'select' : 'race';
@@ -177,4 +199,5 @@ window.__kestrel = {
   get race() { return race; },
   get lap() { return race ? race.player.lap : -1; },
   get phase() { return race ? race.phase : ''; },
+  get trackId() { return race?.track.id ?? selTrack; },
 };
